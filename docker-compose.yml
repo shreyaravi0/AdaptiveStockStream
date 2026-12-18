@@ -1,0 +1,49 @@
+# Phase 8: containerised pipeline with CPU / memory limits.
+#   docker compose up -d kafka && docker compose run --rm init
+#   docker compose up processor summariser            # constrained services
+#   docker compose run --rm producer                  # replay load
+# Change cpus / mem_limit and re-run the experiment to compare configurations.
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    ports: ["9092:9092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+  init:
+    build: {context: ., dockerfile: docker/Dockerfile}
+    environment: {KAFKA_BOOTSTRAP: "kafka:9092"}
+    command: python scripts/create_topics.py --partitions 5
+    depends_on: [kafka]
+    profiles: ["tools"]
+  processor:
+    build: {context: ., dockerfile: docker/Dockerfile}
+    environment: {KAFKA_BOOTSTRAP: "kafka:9092"}
+    command: python -m processor.stream_processor
+    cpus: "0.5"
+    mem_limit: 256m
+    depends_on: [kafka]
+  summariser:
+    build: {context: ., dockerfile: docker/Dockerfile}
+    environment: {KAFKA_BOOTSTRAP: "kafka:9092", BUDGET_PER_SYMBOL: "12"}
+    command: python -m summariser.summary_service
+    volumes: ["./data:/app/data"]
+    cpus: "0.5"
+    mem_limit: 256m
+    depends_on: [kafka]
+  producer:
+    build: {context: ., dockerfile: docker/Dockerfile}
+    environment: {KAFKA_BOOTSTRAP: "kafka:9092"}
+    command: python -m producer.stock_producer --mode replay --speed 0
+    volumes: ["./data:/app/data"]
+    profiles: ["tools"]
+    depends_on: [kafka]
